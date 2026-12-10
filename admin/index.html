@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Geräteverwaltung</title>
+    <link rel="stylesheet" href="/styles.css">
+    <link rel="stylesheet" href="/admin/admin.css">
+    <script src="/admin/admin.js" defer></script>
+  </head>
+  <body>
+    <main class="admin-shell">
+      <header class="admin-header">
+        <div>
+          <p class="eyebrow">VERWALTUNG</p>
+          <h1>Geräte</h1>
+        </div>
+        <a class="button secondary" href="/">Zur Ausleihseite</a>
+      </header>
+      <section class="card">
+        <h2>Neues Gerät erfassen</h2>
+        <p class="muted">Nach dem Speichern wird automatisch ein eindeutiger QR-Code erstellt.</p>
+        <form id="device-form" class="device-form">
+          <label class="field">Gerätename<input name="name" maxlength="100" required placeholder="z. B. Kamera Sony FX3"></label>
+          <label class="field">Inventarnummer (optional)<input name="assetTag" maxlength="100" placeholder="z. B. AV-0123"></label>
+          <button class="button primary" type="submit">Gerät hinzufügen</button>
+        </form>
+        <p id="message" class="message" role="status" aria-live="polite"></p>
+      </section>
+      <section class="inventory">
+        <div class="inventory-heading">
+          <div><p class="eyebrow">BESTAND</p><h2>Geräteliste</h2></div>
+          <button id="refresh" class="button secondary" type="button">Aktualisieren</button>
+        </div>
+        <div id="devices" class="device-list" aria-live="polite"><p>Lade Bestand …</p></div>
+      </section>
+      <section class="history-section">
+        <div class="inventory-heading">
+          <div><p class="eyebrow">VERLAUF</p><h2>Ausleihen und Übergaben</h2></div>
+          <button id="refresh-history" class="button secondary" type="button">Aktualisieren</button>
+        </div>
+        <div id="history" class="history-list" aria-live="polite"><p>Lade Verlauf …</p></div>
+      </section>
+    </main>
+  </body>
+</html>

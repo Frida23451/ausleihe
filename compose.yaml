@@ -1,0 +1,17 @@
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      PORT: 3000
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?Set PUBLIC_BASE_URL to the HTTPS address}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set a long ADMIN_PASSWORD}
+      DATA_DIR: /data
+      TRUST_PROXY: "true"
+    volumes:
+      - app-data:/data
+    expose:
+      - "3000"
+
+volumes:
+  app-data:

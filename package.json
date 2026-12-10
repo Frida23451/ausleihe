@@ -1,0 +1,20 @@
+{
+  "name": "ausleihe",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Geräteverleih mit QR-Codes, Ausleihen und dokumentierten Übergaben",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "better-sqlite3": "^12.4.1",
+    "express": "^5.1.0",
+    "express-rate-limit": "^8.1.0",
+    "helmet": "^8.1.0",
+    "qrcode": "^1.5.4"
+  }
+}
