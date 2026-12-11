@@ -1,4 +1,5 @@
 const deviceList = document.querySelector("#devices");
+const archivedDeviceList = document.querySelector("#archived-devices");
 const message = document.querySelector("#message");
 
 function escapeHtml(value) {
@@ -24,26 +25,77 @@ async function request(url, options = {}) {
 async function loadDevices() {
   deviceList.innerHTML = "<p>Lade Bestand …</p>";
   try {
-    const { devices } = await request("/api/admin/devices");
+    const { devices, archivedDevices = [] } = await request("/api/admin/devices");
     if (devices.length === 0) {
       deviceList.innerHTML = "<p>Noch keine Geräte erfasst.</p>";
-      return;
+    } else {
+      deviceList.innerHTML = devices.map((device, index) => `
+        <article class="device-card">
+          <div>
+            <h3>${escapeHtml(device.name)}</h3>
+            ${device.assetTag ? `<p class="device-meta">Inventarnummer ${escapeHtml(device.assetTag)}</p>` : ""}
+            <p class="status">${escapeHtml(device.status)}</p>
+            ${device.borrowerName ? `<p class="device-meta">Bei ${escapeHtml(device.borrowerName)}</p><p class="device-meta">Fällig: ${escapeHtml(device.dueDate)}</p>` : ""}
+            <a class="download-link" download="qr-${escapeHtml(device.id)}.png" href="${device.qrCode}">QR-Code herunterladen</a>
+            <div class="device-actions">
+              <button class="button secondary" type="button" data-action="edit" data-device-id="${escapeHtml(device.id)}">Bearbeiten</button>
+              <button class="button danger-button" type="button" data-action="archive" data-device-id="${escapeHtml(device.id)}">Archivieren</button>
+            </div>
+          </div>
+          <img src="${device.qrCode}" alt="QR-Code für ${escapeHtml(device.name)}">
+          <form class="edit-device-form hidden" id="edit-device-${escapeHtml(device.id)}" data-device-id="${escapeHtml(device.id)}">
+            <h3>Gerätedaten bearbeiten</h3>
+            <label class="field">Gerätename<input name="name" maxlength="100" required value="${escapeHtml(device.name)}"></label>
+            <label class="field">Inventarnummer (optional)<input name="assetTag" maxlength="100" value="${escapeHtml(device.assetTag || "")}"></label>
+            <button class="button primary" type="submit">Änderungen speichern</button>
+          </form>
+        </article>
+      `).join("");
     }
-    deviceList.innerHTML = devices.map((device, index) => `
-      <article class="device-card">
+    document.querySelector("#archived-section").classList.toggle("hidden", archivedDevices.length === 0);
+    archivedDeviceList.innerHTML = archivedDevices.map((device) => `
+      <article class="device-card archived-card">
         <div>
           <h3>${escapeHtml(device.name)}</h3>
           ${device.assetTag ? `<p class="device-meta">Inventarnummer ${escapeHtml(device.assetTag)}</p>` : ""}
           <p class="status">${escapeHtml(device.status)}</p>
-          ${device.borrowerName ? `<p class="device-meta">Bei ${escapeHtml(device.borrowerName)}</p><p class="device-meta">Fällig: ${escapeHtml(device.dueDate)}</p>` : ""}
-          <a class="download-link" download="qr-${index + 1}.png" href="${device.qrCode}">QR-Code herunterladen</a>
+          <p class="device-meta">Archiviert am ${escapeHtml(formatDateTime(device.archivedAt))}</p>
+          <div class="device-actions">
+            <button class="button secondary" type="button" data-action="restore" data-device-id="${escapeHtml(device.id)}">Wiederherstellen</button>
+          </div>
         </div>
-        <img src="${device.qrCode}" alt="QR-Code für ${escapeHtml(device.name)}">
       </article>
     `).join("");
   } catch (error) {
     deviceList.innerHTML = `<p class="error-copy">${escapeHtml(error.message)}</p>`;
   }
+}
+
+async function handleDeviceAction(event) {
+  const button = event.target.closest("button[data-action]");
+  if (!button) return;
+  const { action, deviceId } = button.dataset;
+  if (action === "edit") {
+    document.querySelector(`#edit-device-${CSS.escape(deviceId)}`).classList.toggle("hidden");
+    return;
+  }
+  if (action === "archive" && !window.confirm("Gerät aus dem aktiven Bestand entfernen? Der QR-Code wird deaktiviert, der Ausleihverlauf bleibt erhalten.")) {
+    return;
+  }
+  try {
+    const result = await request(`/api/admin/devices/${encodeURIComponent(deviceId)}/${action}`, {
+      method: "POST"
+    });
+    showMessage(result.message);
+    await loadDevices();
+  } catch (error) {
+    showMessage(error.message, true);
+  }
+}
+
+function showMessage(text, isError = false) {
+  message.textContent = text;
+  message.classList.toggle("error", isError);
 }
 
 function formatDateTime(value) {
@@ -92,20 +144,38 @@ async function loadHistory() {
 
 document.querySelector("#device-form").addEventListener("submit", async (event) => {
   event.preventDefault();
-  message.textContent = "";
-  message.classList.remove("error");
-  const form = new FormData(event.currentTarget);
+  const formElement = event.currentTarget;
+  showMessage("");
+  const form = new FormData(formElement);
   try {
     await request("/api/admin/devices", {
       method: "POST",
       body: JSON.stringify({ name: form.get("name"), assetTag: form.get("assetTag") })
     });
-    event.currentTarget.reset();
-    message.textContent = "Gerät erfasst. Der QR-Code ist unten in der Geräteliste verfügbar.";
+    formElement.reset();
+    showMessage("Gerät erfasst. Der QR-Code ist unten in der Geräteliste verfügbar.");
     await Promise.all([loadDevices(), loadHistory()]);
   } catch (error) {
-    message.textContent = error.message;
-    message.classList.add("error");
+    showMessage(error.message, true);
+  }
+});
+
+deviceList.addEventListener("click", handleDeviceAction);
+archivedDeviceList.addEventListener("click", handleDeviceAction);
+deviceList.addEventListener("submit", async (event) => {
+  const formElement = event.target.closest(".edit-device-form");
+  if (!formElement) return;
+  event.preventDefault();
+  const form = new FormData(formElement);
+  try {
+    const result = await request(`/api/admin/devices/${encodeURIComponent(formElement.dataset.deviceId)}`, {
+      method: "PUT",
+      body: JSON.stringify({ name: form.get("name"), assetTag: form.get("assetTag") })
+    });
+    showMessage(result.message);
+    await Promise.all([loadDevices(), loadHistory()]);
+  } catch (error) {
+    showMessage(error.message, true);
   }
 });
 

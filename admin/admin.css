@@ -18,6 +18,15 @@
 .device-meta { color: #68756f; font-size: .85rem; }
 .device-card .status { margin-top: 12px; font-weight: 750; }
 .download-link { display: inline-block; margin-top: 10px; color: #1d5e47; font-size: .82rem; font-weight: 700; }
+.device-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.device-actions .button { min-height: 38px; padding: 8px 11px; font-size: .82rem; }
+.danger-button { color: #8c2828; background: #fae9e7; }
+.danger-button:hover { background: #f3d9d6; }
+.edit-device-form { grid-column: 1 / -1; padding-top: 14px; border-top: 1px solid #e6e9e5; }
+.edit-device-form .field { margin: 10px 0; }
+.archived-section { margin-top: 32px; }
+.archived-section .inventory-heading h2 { color: white; }
+.archived-section .inventory-heading .eyebrow { color: #b6d2c8; }
 .history-section { margin-top: 38px; }
 .history-list { display: grid; gap: 12px; }
 .history-card { padding: 18px 20px; border: 1px solid #e6e9e5; border-radius: 14px; background: #fff; }

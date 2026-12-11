@@ -3,7 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const express = require("express");
 const helmet = require("helmet");
-const rateLimit = require("express-rate-limit");
+const { rateLimit } = require("express-rate-limit");
 const QRCode = require("qrcode");
 const Database = require("better-sqlite3");
 
@@ -21,7 +21,8 @@ function createDatabase(databasePath) {
       name TEXT NOT NULL,
       asset_tag TEXT UNIQUE,
       qr_token TEXT NOT NULL UNIQUE,
-      created_at TEXT NOT NULL
+      created_at TEXT NOT NULL,
+      archived_at TEXT
     );
 
     CREATE TABLE IF NOT EXISTS loans (
@@ -51,6 +52,10 @@ function createDatabase(databasePath) {
     CREATE UNIQUE INDEX IF NOT EXISTS one_pending_handoff_per_loan
       ON handoffs(loan_id) WHERE status = 'pending';
   `);
+  const deviceColumns = db.pragma("table_info(devices)");
+  if (!deviceColumns.some((column) => column.name === "archived_at")) {
+      db.exec("ALTER TABLE devices ADD COLUMN archived_at TEXT");
+  }
   return db;
 }
 
@@ -108,7 +113,9 @@ function createApp({ db, publicBaseUrl, adminPassword, trustProxy = false }) {
     legacyHeaders: false
   });
 
-  const getDevice = db.prepare("SELECT * FROM devices WHERE qr_token = ?");
+  const getDevice = db.prepare(
+    "SELECT * FROM devices WHERE qr_token = ? AND archived_at IS NULL"
+  );
   const getActiveLoan = db.prepare(
     "SELECT * FROM loans WHERE device_id = ? AND returned_at IS NULL"
   );
@@ -147,10 +154,14 @@ function createApp({ db, publicBaseUrl, adminPassword, trustProxy = false }) {
       return res.status(400).json({ error: "Name und ein heutiges oder zukünftiges Rückgabedatum sind erforderlich." });
     }
     try {
-      db.prepare(`
+      const result = db.prepare(`
         INSERT INTO loans (device_id, borrower_name, borrowed_at, due_date)
-        VALUES (?, ?, ?, ?)
-      `).run(device.id, borrowerName, new Date().toISOString(), dueDate);
+        SELECT id, ?, ?, ? FROM devices
+        WHERE id = ? AND archived_at IS NULL
+      `).run(borrowerName, new Date().toISOString(), dueDate, device.id);
+      if (result.changes === 0) {
+        return res.status(404).json({ error: "Gerät nicht gefunden." });
+      }
     } catch (error) {
       if (error.code === "SQLITE_CONSTRAINT_UNIQUE") {
         return res.status(409).json({ error: "Das Gerät ist bereits ausgeliehen." });
@@ -247,24 +258,32 @@ function createApp({ db, publicBaseUrl, adminPassword, trustProxy = false }) {
     try {
       const rows = db.prepare(`
         SELECT d.id, d.name, d.asset_tag, d.qr_token, d.created_at,
-          l.borrower_name, l.due_date
+          d.archived_at, l.borrower_name, l.due_date
         FROM devices d
         LEFT JOIN loans l ON l.device_id = d.id AND l.returned_at IS NULL
         ORDER BY d.name COLLATE NOCASE, d.id
       `).all();
-      const devices = await Promise.all(rows.map(async (row) => {
+      const activeRows = rows.filter((row) => !row.archived_at);
+      const archivedRows = rows.filter((row) => row.archived_at);
+      const toDevice = async (row, archived) => {
         const url = `${publicBaseUrl.replace(/\/+$/, "")}/g/${row.qr_token}`;
         return {
+          id: row.id,
           name: row.name,
           assetTag: row.asset_tag,
-          status: row.borrower_name ? "Ausgeliehen" : "Verfügbar",
+          status: archived ? "Archiviert" : row.borrower_name ? "Ausgeliehen" : "Verfügbar",
           borrowerName: row.borrower_name,
           dueDate: row.due_date,
+          archivedAt: row.archived_at,
           url,
-          qrCode: await QRCode.toDataURL(url, { errorCorrectionLevel: "M", margin: 2, width: 240 })
+          qrCode: archived
+            ? null
+            : await QRCode.toDataURL(url, { errorCorrectionLevel: "M", margin: 2, width: 240 })
         };
-      }));
-      return res.json({ devices });
+      };
+      const devices = await Promise.all(activeRows.map((row) => toDevice(row, false)));
+      const archivedDevices = await Promise.all(archivedRows.map((row) => toDevice(row, true)));
+      return res.json({ devices, archivedDevices });
     } catch (error) {
       return next(error);
     }
@@ -312,6 +331,75 @@ function createApp({ db, publicBaseUrl, adminPassword, trustProxy = false }) {
     return res.status(201).json({ message: "Gerät angelegt. Der QR-Code ist in der Geräteliste verfügbar." });
   });
 
+  app.put("/api/admin/devices/:id", requireAdmin, (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id < 1) {
+      return res.status(400).json({ error: "Ungültige Geräte-ID." });
+    }
+    const name = cleanName(req.body.name);
+    const assetTag = req.body.assetTag === "" || req.body.assetTag == null
+      ? null
+      : cleanName(req.body.assetTag);
+    if (!name || (req.body.assetTag != null && req.body.assetTag !== "" && !assetTag)) {
+      return res.status(400).json({ error: "Bitte einen gültigen Gerätenamen angeben." });
+    }
+    try {
+      const result = db.prepare(`
+        UPDATE devices SET name = ?, asset_tag = ?
+        WHERE id = ?
+      `).run(name, assetTag, id);
+      if (result.changes === 0) {
+        return res.status(404).json({ error: "Gerät nicht gefunden." });
+      }
+    } catch (error) {
+      if (error.code === "SQLITE_CONSTRAINT_UNIQUE") {
+        return res.status(409).json({ error: "Diese Inventarnummer ist bereits vergeben." });
+      }
+      throw error;
+    }
+    return res.json({ message: "Gerätedaten gespeichert." });
+  });
+
+  app.post("/api/admin/devices/:id/archive", requireAdmin, (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id < 1) {
+      return res.status(400).json({ error: "Ungültige Geräte-ID." });
+    }
+    const result = db.prepare(`
+      UPDATE devices
+      SET archived_at = ?
+      WHERE id = ? AND archived_at IS NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM loans
+          WHERE loans.device_id = devices.id AND loans.returned_at IS NULL
+        )
+    `).run(new Date().toISOString(), id);
+    if (result.changes === 0) {
+      const device = db.prepare("SELECT id, archived_at FROM devices WHERE id = ?").get(id);
+      if (!device) return res.status(404).json({ error: "Gerät nicht gefunden." });
+      if (device.archived_at) return res.status(409).json({ error: "Das Gerät ist bereits archiviert." });
+      return res.status(409).json({ error: "Ausgeliehene Geräte können nicht archiviert werden. Bitte zuerst die Rückgabe eintragen." });
+    }
+    return res.json({ message: "Gerät archiviert. Der Ausleihverlauf bleibt erhalten." });
+  });
+
+  app.post("/api/admin/devices/:id/restore", requireAdmin, (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id < 1) {
+      return res.status(400).json({ error: "Ungültige Geräte-ID." });
+    }
+    const result = db.prepare(`
+      UPDATE devices SET archived_at = NULL
+      WHERE id = ? AND archived_at IS NOT NULL
+    `).run(id);
+    if (result.changes === 0) {
+      const device = db.prepare("SELECT id FROM devices WHERE id = ?").get(id);
+      if (!device) return res.status(404).json({ error: "Gerät nicht gefunden." });
+      return res.status(409).json({ error: "Das Gerät ist nicht archiviert." });
+    }
+    return res.json({ message: "Gerät wiederhergestellt." });
+  });
+
   app.use((err, _req, res, _next) => {
     console.error(err);
     if (res.headersSent) return;
@@ -348,13 +436,17 @@ function todayUtc() {
   return new Date().toISOString().slice(0, 10);
 }
 
+function resolvePublicBaseUrl(environment = process.env) {
+  return environment.PUBLIC_BASE_URL || environment.RENDER_EXTERNAL_URL || "";
+}
+
 if (require.main === module) {
-  const publicBaseUrl = process.env.PUBLIC_BASE_URL;
+  const publicBaseUrl = resolvePublicBaseUrl();
   const adminPassword = process.env.ADMIN_PASSWORD;
   const port = Number(process.env.PORT || 3000);
   const databaseDirectory = path.resolve(process.env.DATA_DIR || path.join(__dirname, "data"));
   if (!publicBaseUrl || !adminPassword || adminPassword.length < 16) {
-    throw new Error("Set PUBLIC_BASE_URL and ADMIN_PASSWORD (at least 16 characters) before starting.");
+    throw new Error("Set PUBLIC_BASE_URL (or run on Render) and ADMIN_PASSWORD (at least 16 characters) before starting.");
   }
   if (process.env.NODE_ENV === "production" && !publicBaseUrl.startsWith("https://")) {
     throw new Error("PUBLIC_BASE_URL must use HTTPS in production.");
@@ -371,4 +463,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createApp, createDatabase };
+module.exports = { createApp, createDatabase, resolvePublicBaseUrl };

@@ -9,13 +9,14 @@ Webanwendung zur Erfassung von Geräten, Ausleihen, Rückgaben und bestätigten 
 3. Beim Scan öffnet sich die Geräteseite. Die ausleihende Person trägt Name und voraussichtliches Rückgabedatum ein. Beginn der Ausleihe wird automatisch gespeichert.
 4. Bei einer Weitergabe startet die aktuelle ausleihende Person die Übergabe. Die neue Person scannt denselben QR-Code und bestätigt sie. Erst dann wechselt die verantwortliche Person; Ausleihbeginn und Rückgabefrist bleiben erhalten.
 5. Bei Rückgabe bestätigt die aktuelle ausleihende Person ihren Namen und den Zustand des Geräts. Der tatsächliche Rückgabezeitpunkt wird separat gespeichert.
+6. In der Verwaltung lassen sich Gerätename und Inventarnummer bearbeiten. Nicht ausgeliehene Geräte können archiviert und später wiederhergestellt werden. Beim Archivieren wird der QR-Code deaktiviert; Ausleih- und Übergabeverlauf bleiben erhalten.
 
 ## Betrieb
 
-Für Zugriff über das Internet wird ein Server mit Docker benötigt, dazu eine Domain und HTTPS (z. B. über einen vorgeschalteten Reverse-Proxy). Der QR-Code enthält die Adresse unter `PUBLIC_BASE_URL`; sie muss von den Mobiltelefonen erreichbar sein. Die Anwendung ist für einen einzelnen App-Container mit SQLite ausgelegt.
+Für Zugriff über das Internet wird ein Server mit Docker benötigt, dazu eine Domain und HTTPS (z. B. über einen vorgeschalteten Reverse-Proxy). Der QR-Code enthält die Adresse unter `PUBLIC_BASE_URL`; sie muss von den Mobiltelefonen erreichbar sein. Auf Render kann `PUBLIC_BASE_URL` leer bleiben: Die App verwendet automatisch Render's `RENDER_EXTERNAL_URL`. Die Anwendung ist für einen einzelnen App-Container mit SQLite ausgelegt.
 
 1. `.env.example` nach `.env` kopieren.
-2. `PUBLIC_BASE_URL` auf die spätere HTTPS-Adresse setzen, z. B. `https://geraete.example.de`.
+2. `PUBLIC_BASE_URL` auf die spätere HTTPS-Adresse setzen, z. B. `https://geraete.example.de`. Auf Render wird die Adresse automatisch erkannt; dort ist diese Variable optional.
 3. `ADMIN_PASSWORD` durch ein langes, zufälliges Passwort ersetzen (mindestens 16 Zeichen).
 4. `docker compose up -d --build` ausführen.
 5. Den Reverse-Proxy auf Port 3000 des App-Containers konfigurieren. TLS ist für öffentlich erreichbare Nutzung erforderlich.
